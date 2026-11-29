@@ -226,7 +226,8 @@ namespace WirelessDeviceBatteryMonitor.Portable
 
                 var saved = g.Save();
                 g.ScaleTransform(scale, scale);
-                DrawGlyph(g);
+                using (var pen = new Pen(glyphColor, 1.7f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    DrawDeviceGlyph(g, index, pen);
                 g.Restore(saved);
 
                 int left = (int)(56 * scale);
@@ -240,8 +241,8 @@ namespace WirelessDeviceBatteryMonitor.Portable
                     new Rectangle(right - (int)(59 * scale), (int)(8 * scale), (int)(59 * scale), (int)(25 * scale)),
                     percent.HasValue ? primary : secondary, oneLine | TextFormatFlags.Right);
 
-                string detail = !percent.HasValue ? Tray.Describe(reading) : reading.Charge == Charge.Charging ? "Заряджається"
-                    : reading.Charge == Charge.Full ? "Заряджено" : null;
+                string detail = !percent.HasValue ? Tray.Describe(reading) : reading.Note ??
+                    (reading.Charge == Charge.Charging ? "Заряджається" : reading.Charge == Charge.Full ? "Заряджено" : null);
                 if (detail != null)
                     TextRenderer.DrawText(g, detail, Styles.Detail, new Rectangle(left, (int)(34 * scale), right - left,
                         (int)(20 * scale)), secondary, oneLine);
@@ -260,32 +261,30 @@ namespace WirelessDeviceBatteryMonitor.Portable
                 }
             }
 
-            private void DrawGlyph(Graphics g)
+        }
+
+        internal static void DrawDeviceGlyph(Graphics g, int index, Pen pen)
+        {
+            if (index == 0)
             {
-                using (var pen = new Pen(glyphColor, 1.7f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                {
-                    if (index == 0)
-                    {
-                        using (var outline = Rounded(new RectangleF(21, 20, 14, 20), 7)) g.DrawPath(pen, outline);
-                        g.DrawLine(pen, 28, 23, 28, 28);
-                    }
-                    else if (index == 1)
-                    {
-                        using (var outline = Rounded(new RectangleF(18, 23, 20, 14), 3)) g.DrawPath(pen, outline);
-                        g.DrawLine(pen, 22, 28, 23, 28);
-                        g.DrawLine(pen, 27, 28, 28, 28);
-                        g.DrawLine(pen, 32, 28, 34, 28);
-                        g.DrawLine(pen, 23, 32, 33, 32);
-                    }
-                    else
-                    {
-                        g.DrawArc(pen, 19, 20, 18, 18, 180, 180);
-                        g.DrawLine(pen, 19, 29, 19, 34);
-                        g.DrawLine(pen, 37, 29, 37, 34);
-                        using (var left = Rounded(new RectangleF(19, 30, 4.5f, 9), 2)) g.DrawPath(pen, left);
-                        using (var right = Rounded(new RectangleF(32.5f, 30, 4.5f, 9), 2)) g.DrawPath(pen, right);
-                    }
-                }
+                using (var outline = Rounded(new RectangleF(21, 20, 14, 20), 7)) g.DrawPath(pen, outline);
+                g.DrawLine(pen, 28, 23, 28, 28);
+            }
+            else if (index == 1)
+            {
+                using (var outline = Rounded(new RectangleF(18, 23, 20, 14), 3)) g.DrawPath(pen, outline);
+                g.DrawLine(pen, 22, 28, 23, 28);
+                g.DrawLine(pen, 27, 28, 28, 28);
+                g.DrawLine(pen, 32, 28, 34, 28);
+                g.DrawLine(pen, 23, 32, 33, 32);
+            }
+            else
+            {
+                g.DrawArc(pen, 19, 20, 18, 18, 180, 180);
+                g.DrawLine(pen, 19, 29, 19, 34);
+                g.DrawLine(pen, 37, 29, 37, 34);
+                using (var left = Rounded(new RectangleF(19, 30, 4.5f, 9), 2)) g.DrawPath(pen, left);
+                using (var right = Rounded(new RectangleF(32.5f, 30, 4.5f, 9), 2)) g.DrawPath(pen, right);
             }
         }
     }

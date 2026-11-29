@@ -14,26 +14,36 @@ namespace WirelessDeviceBatteryMonitor.Portable
         internal readonly bool ReceiverPresent;
         internal readonly int? Percent;
         internal readonly Charge Charge;
+        internal readonly string Note;
 
-        internal Reading(bool present, int? percent = null, Charge charge = Charge.Unknown)
+        internal Reading(bool present, int? percent = null, Charge charge = Charge.Unknown, string note = null)
         {
             ReceiverPresent = present;
             Percent = percent;
             Charge = charge;
+            Note = note;
         }
     }
 
-    internal static class DeviceBattery
+    internal sealed class DeviceBattery : IDisposable
     {
         internal const string MouseName = "Bloody R72 Ultra (MN-60D)";
         internal const string KeyboardName = "Hellyberry HK60 Wireless";
         internal const string HeadsetName = "GAMEPRO Genesis Mercury Pro (HSW120B)";
         internal static readonly string[] Names = { MouseName, KeyboardName, HeadsetName };
+        private readonly MouseInput wiredMouse = new MouseInput("3082");
+        private readonly MouseInput wirelessMouse = new MouseInput("3031");
+        private readonly object sync = new object();
+        private bool disposed;
 
-        internal static Reading[] Read()
+        internal Reading[] Read()
         {
-            string[] interfaces = Hid.PresentInterfaces();
-            return new[] { ReadMouse(interfaces), ReadKeyboard(interfaces), ReadHeadset(interfaces) };
+            lock (sync)
+            {
+                if (disposed) return new[] { new Reading(false), new Reading(false), new Reading(false) };
+                string[] interfaces = Hid.PresentInterfaces();
+                return new[] { ReadMouse(interfaces), ReadKeyboard(interfaces), ReadHeadset(interfaces) };
+            }
         }
 
         private static Reading ReadHeadset(string[] interfaces)
@@ -42,36 +52,98 @@ namespace WirelessDeviceBatteryMonitor.Portable
             // The generic USB IDs are shared. Check the audio interface's model name as well.
             bool present = Find(interfaces, receiver + "&MI_03&COL02#") != null &&
                 Hid.HasUsbAudioModel(receiver + "&MI_00", "HSW120");
-            return new Reading(present);
+            return new Reading(present, note: present ? "Немає даних про заряд через 2,4 ГГц" : null);
         }
 
-        private static Reading ReadMouse(string[] interfaces)
+        private Reading ReadMouse(string[] interfaces)
         {
             // When plugged in, the mouse itself has current data. The dongle can retain an older reading.
-            Reading wired = ReadMouseInterface(interfaces, "3082");
+            wiredMouse.Update(interfaces);
+            wirelessMouse.Update(interfaces);
+            Reading wired = wiredMouse.Read();
             if (wired.Percent.HasValue) return wired;
-            Reading wireless = ReadMouseInterface(interfaces, "3031");
+            Reading wireless = wirelessMouse.Read();
             return wireless.ReceiverPresent ? wireless : wired;
         }
 
-        private static Reading ReadMouseInterface(string[] interfaces, string productId)
+        public void Dispose()
         {
-            string id = "VID_1956&PID_" + productId;
-            string commandPath = Find(interfaces, id + "&MI_02#");
-            string eventPath = Find(interfaces, id + "&MI_01&COL05#");
-            if (commandPath == null || eventPath == null) return new Reading(false);
-
-            using (var command = new Hid(commandPath))
-            using (var events = new Hid(eventPath, readOnly: true))
+            lock (sync)
             {
-                if (!command.IsOpen || !events.IsOpen) return new Reading(true);
-                events.Flush();
-                // Request a status broadcast on the separate vendor input collection.
-                if (!command.SendFeature(new byte[] { 0, 0x80, 0xff, 0, 0, 0, 0, 0, 0x80 }))
-                    return new Reading(true);
-                byte[] packet = events.ReadMatching(8, r => r[0] == 0x06 && r[1] == 0x56 && r[2] <= 100);
+                disposed = true;
+                wiredMouse.Dispose();
+                wirelessMouse.Dispose();
+            }
+        }
+
+        private sealed class MouseInput : IDisposable
+        {
+            private readonly string usbId;
+            private string commandPath;
+            private string eventPath;
+            private Hid events;
+            private Reading lastReading;
+
+            internal MouseInput(string productId) { usbId = "VID_1956&PID_" + productId; }
+
+            internal void Update(string[] interfaces)
+            {
+                commandPath = Find(interfaces, usbId + "&MI_02#");
+                string path = Find(interfaces, usbId + "&MI_01&COL05#");
+                if (!string.Equals(path, eventPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    Dispose();
+                    eventPath = path;
+                }
+                if (commandPath != null && eventPath != null && (events == null || !events.IsOpen))
+                {
+                    if (events != null) events.Dispose();
+                    events = new Hid(eventPath, readOnly: true);
+                }
+            }
+
+            internal Reading Read()
+            {
+                if (commandPath == null || eventPath == null) return new Reading(false);
+                if (events == null || !events.IsOpen) return new Reading(true);
+
+                // Status broadcast also emits a CPI event. The official editor turns it into an on-screen overlay.
+                var editors = Process.GetProcessesByName("Wireless M-Esport Editor");
+                bool editorRunning = editors.Length != 0;
+                foreach (var editor in editors) editor.Dispose();
+                if (editorRunning)
+                {
+                    byte[] notification = events.ReadMatching(8, IsBatteryReport, 30);
+                    if (notification != null) return Save(notification);
+                    return lastReading == null ? new Reading(true, note: "Відкрито редактор Bloody") :
+                        new Reading(true, lastReading.Percent, lastReading.Charge, "Останній показник");
+                }
+
+                byte[] packet;
+                using (var command = new Hid(commandPath))
+                {
+                    events.Flush();
+                    if (!command.IsOpen || !command.SendFeature(new byte[] { 0, 0x80, 0xff, 0, 0, 0, 0, 0, 0x80 }))
+                        return new Reading(true);
+                    packet = events.ReadMatching(8, IsBatteryReport);
+                }
                 if (packet == null) return new Reading(true);
-                return new Reading(true, packet[2], packet[3] != 0 ? Charge.Charging : Charge.Discharging);
+                return Save(packet);
+            }
+
+            private static bool IsBatteryReport(byte[] data) { return data[0] == 0x06 && data[1] == 0x56 && data[2] <= 100; }
+
+            private Reading Save(byte[] packet)
+            {
+                lastReading = new Reading(true, packet[2], packet[3] != 0 ? Charge.Charging : Charge.Discharging);
+                return lastReading;
+            }
+
+            public void Dispose()
+            {
+                if (events != null) events.Dispose();
+                events = null;
+                lastReading = null;
             }
         }
 
@@ -183,13 +255,13 @@ namespace WirelessDeviceBatteryMonitor.Portable
         internal bool SendFeature(byte[] command) { return HidD_SetFeature(handle, command, command.Length); }
         internal bool Write(byte[] command) { return Transfer(command, false, TimeoutMs); }
 
-        internal byte[] ReadMatching(int reportSize, Predicate<byte[]> matches)
+        internal byte[] ReadMatching(int reportSize, Predicate<byte[]> matches, int timeoutMs = TimeoutMs)
         {
             var timer = Stopwatch.StartNew();
             var report = new byte[reportSize];
-            while (timer.ElapsedMilliseconds < TimeoutMs)
+            while (timer.ElapsedMilliseconds < timeoutMs)
             {
-                if (!Transfer(report, true, Math.Max(1, TimeoutMs - (int)timer.ElapsedMilliseconds))) break;
+                if (!Transfer(report, true, Math.Max(1, timeoutMs - (int)timer.ElapsedMilliseconds))) break;
                 if (matches(report)) return report;
             }
             return null;
