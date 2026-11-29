@@ -178,7 +178,7 @@ namespace WirelessDeviceBatteryMonitor.Portable
             internal static readonly Font Button = new Font("Segoe UI", 12);
             internal static readonly Font Device = new Font("Segoe UI", 9.5f, FontStyle.Bold);
             internal static readonly Font Detail = new Font("Segoe UI", 8.5f);
-            internal static readonly Font Value = new Font("Segoe UI", 13, FontStyle.Bold);
+            internal static readonly Font Value = new Font("Segoe UI", 17, FontStyle.Bold);
         }
 
         private sealed class DeviceTile : Control
@@ -238,8 +238,8 @@ namespace WirelessDeviceBatteryMonitor.Portable
                     (int)(22 * scale)), primary, oneLine);
                 int? percent = reading == null ? null : reading.Percent;
                 TextRenderer.DrawText(g, percent.HasValue ? percent.Value + "%" : "—", Styles.Value,
-                    new Rectangle(right - (int)(59 * scale), (int)(8 * scale), (int)(59 * scale), (int)(25 * scale)),
-                    percent.HasValue ? primary : secondary, oneLine | TextFormatFlags.Right);
+                    new Rectangle(right - (int)(59 * scale), (int)(6 * scale), (int)(59 * scale), (int)(30 * scale)),
+                    percent.HasValue ? primary : secondary, oneLine | TextFormatFlags.Right | TextFormatFlags.NoPadding);
 
                 string detail = !percent.HasValue ? Tray.Describe(reading) : reading.Note ??
                     (reading.Charge == Charge.Charging ? "Заряджається" : reading.Charge == Charge.Full ? "Заряджено" : null);
@@ -249,13 +249,13 @@ namespace WirelessDeviceBatteryMonitor.Portable
                 else
                 {
                     float barWidth = right - left;
-                    var bar = new RectangleF(left, 41 * scale, barWidth, 5 * scale);
-                    using (var background = Rounded(bar, 2.5f * scale))
+                    var bar = new RectangleF(left, 40 * scale, barWidth, 7 * scale);
+                    using (var background = Rounded(bar, 3.5f * scale))
                     using (var brush = new SolidBrush(track)) g.FillPath(brush, background);
                     if (percent.GetValueOrDefault() > 0)
                     {
-                        bar.Width = Math.Max(5 * scale, barWidth * percent.Value / 100);
-                        using (var foreground = Rounded(bar, 2.5f * scale))
+                        bar.Width = Math.Max(7 * scale, barWidth * percent.Value / 100);
+                        using (var foreground = Rounded(bar, 3.5f * scale))
                         using (var brush = new SolidBrush(SignalColor(reading))) g.FillPath(brush, foreground);
                     }
                 }
