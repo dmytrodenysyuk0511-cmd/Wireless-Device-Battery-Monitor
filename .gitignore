@@ -1,6 +1,7 @@
 /target/
 AGENTS.md
 /out/
+/portable/WirelessDeviceBatteryMonitor-Bloody-Hellyberry.exe
 docs/
 dist/
 *.log

@@ -8,6 +8,8 @@
 
 No more opening driver apps one by one, or remembering to charge only after a peripheral dies.
 
+**Fork edition** · [Bloody R72 Ultra (MN‑60D) and Hellyberry HK60 Wireless](portable/README.uk.md)
+
 <br/>
 
 [![Latest Release](https://img.shields.io/github/v/release/ZGMFX01A/Wireless-Device-Battery-Monitor?display_name=tag&sort=semver&style=flat-square)](https://github.com/ZGMFX01A/Wireless-Device-Battery-Monitor/releases)
