@@ -4,7 +4,7 @@
 
 # 无线设备电量监控
 
-**Версія для Bloody R72 Ultra (MN‑60D) і Hellyberry HK60 Wireless** · [Запуск і збірка](portable/README.uk.md)
+**Версія для Bloody, Hellyberry і GAMEPRO** · [Запуск і збірка](portable/README.uk.md)
 
 **鼠标、键盘、耳机的电量，抬眼就在任务栏。**
 

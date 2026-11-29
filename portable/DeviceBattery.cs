@@ -27,11 +27,22 @@ namespace WirelessDeviceBatteryMonitor.Portable
     {
         internal const string MouseName = "Bloody R72 Ultra (MN-60D)";
         internal const string KeyboardName = "Hellyberry HK60 Wireless";
+        internal const string HeadsetName = "GAMEPRO Genesis Mercury Pro (HSW120B)";
+        internal static readonly string[] Names = { MouseName, KeyboardName, HeadsetName };
 
         internal static Reading[] Read()
         {
             string[] interfaces = Hid.PresentInterfaces();
-            return new[] { ReadMouse(interfaces), ReadKeyboard(interfaces) };
+            return new[] { ReadMouse(interfaces), ReadKeyboard(interfaces), ReadHeadset(interfaces) };
+        }
+
+        private static Reading ReadHeadset(string[] interfaces)
+        {
+            const string receiver = "VID_3654&PID_4255";
+            // The generic USB IDs are shared. Check the audio interface's model name as well.
+            bool present = Find(interfaces, receiver + "&MI_03&COL02#") != null &&
+                Hid.HasUsbAudioModel(receiver + "&MI_00", "HSW120");
+            return new Reading(present);
         }
 
         private static Reading ReadMouse(string[] interfaces)
@@ -137,6 +148,37 @@ namespace WirelessDeviceBatteryMonitor.Portable
             return new string[0];
         }
 
+        internal static bool HasUsbAudioModel(string interfaceId, string model)
+        {
+            const uint UsbEnumeratorAndPresent = 0x101;
+            const uint StringProperty = 0x12;
+            var description = new DevicePropertyKey
+            {
+                Format = new Guid("540b947e-8b40-45bc-a8a2-6a0b894cbda2"), Id = 4
+            };
+            uint length;
+            if (CM_Get_Device_ID_List_Size(out length, "USB", UsbEnumeratorAndPresent) != 0 || length < 2)
+                return false;
+
+            var ids = new char[length];
+            if (CM_Get_Device_ID_List("USB", ids, length, UsbEnumeratorAndPresent) != 0) return false;
+            string prefix = "USB\\" + interfaceId + "\\";
+            foreach (string id in new string(ids).Split(new[] { '\0' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                uint node;
+                if (!id.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || CM_Locate_DevNode(out node, id, 0) != 0)
+                    continue;
+
+                uint type;
+                var name = new byte[128];
+                uint byteCount = (uint)name.Length;
+                if (CM_Get_DevNode_Property(node, ref description, out type, name, ref byteCount, 0) == 0 &&
+                    type == StringProperty && string.Equals(Encoding.Unicode.GetString(name, 0, (int)byteCount).TrimEnd('\0'),
+                        model, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
         internal void Flush() { HidD_FlushQueue(handle); }
         internal bool SendFeature(byte[] command) { return HidD_SetFeature(handle, command, command.Length); }
         internal bool Write(byte[] command) { return Transfer(command, false, TimeoutMs); }
@@ -187,10 +229,26 @@ namespace WirelessDeviceBatteryMonitor.Portable
 
         public void Dispose() { handle.Dispose(); }
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct DevicePropertyKey
+        {
+            internal Guid Format;
+            internal uint Id;
+        }
+
         [DllImport("cfgmgr32.dll", EntryPoint = "CM_Get_Device_Interface_List_SizeW")]
         private static extern uint CM_Get_Device_Interface_List_Size(out uint length, ref Guid type, IntPtr id, uint flags);
         [DllImport("cfgmgr32.dll", EntryPoint = "CM_Get_Device_Interface_ListW", CharSet = CharSet.Unicode)]
         private static extern uint CM_Get_Device_Interface_List(ref Guid type, IntPtr id, [Out] char[] buffer, uint length, uint flags);
+        [DllImport("cfgmgr32.dll", EntryPoint = "CM_Get_Device_ID_List_SizeW", CharSet = CharSet.Unicode)]
+        private static extern uint CM_Get_Device_ID_List_Size(out uint size, string filter, uint flags);
+        [DllImport("cfgmgr32.dll", EntryPoint = "CM_Get_Device_ID_ListW", CharSet = CharSet.Unicode)]
+        private static extern uint CM_Get_Device_ID_List(string filter, [Out] char[] buffer, uint size, uint flags);
+        [DllImport("cfgmgr32.dll", EntryPoint = "CM_Locate_DevNodeW", CharSet = CharSet.Unicode)]
+        private static extern uint CM_Locate_DevNode(out uint node, string id, uint flags);
+        [DllImport("cfgmgr32.dll", EntryPoint = "CM_Get_DevNode_PropertyW")]
+        private static extern uint CM_Get_DevNode_Property(uint node, ref DevicePropertyKey key, out uint type,
+            [Out] byte[] data, ref uint length, uint flags);
         [DllImport("hid.dll")]
         private static extern void HidD_GetHidGuid(out Guid guid);
         [DllImport("hid.dll")]

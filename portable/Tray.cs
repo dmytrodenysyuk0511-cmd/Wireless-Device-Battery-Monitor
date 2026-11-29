@@ -2,11 +2,16 @@ using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Timer = System.Windows.Forms.Timer;
+
+[assembly: System.Reflection.AssemblyTitle("Wireless Device Battery Monitor")]
+[assembly: System.Reflection.AssemblyDescription("Заряд бездротових пристроїв")]
+[assembly: System.Reflection.AssemblyProduct("Wireless Device Battery Monitor")]
 
 namespace WirelessDeviceBatteryMonitor.Portable
 {
@@ -18,11 +23,8 @@ namespace WirelessDeviceBatteryMonitor.Portable
             if (args.Length == 2 && args[0] == "--read-once")
             {
                 var readings = DeviceBattery.Read();
-                File.WriteAllLines(args[1], new[]
-                {
-                    DeviceBattery.MouseName + " | " + Tray.Describe(readings[0]),
-                    DeviceBattery.KeyboardName + " | " + Tray.Describe(readings[1])
-                });
+                File.WriteAllLines(args[1], readings.Select((reading, index) =>
+                    DeviceBattery.Names[index] + " | " + Tray.Describe(reading)));
                 return;
             }
 
@@ -39,31 +41,37 @@ namespace WirelessDeviceBatteryMonitor.Portable
 
     internal sealed class Tray : ApplicationContext
     {
-        private readonly string[] names = { DeviceBattery.MouseName, DeviceBattery.KeyboardName };
-        private readonly NotifyIcon[] icons = new NotifyIcon[2];
-        private readonly ToolStripMenuItem[] captions = new ToolStripMenuItem[2];
+        private readonly NotifyIcon icon;
         private readonly Timer timer = new Timer { Interval = 30000 };
+        private readonly BatteryPopup popup;
         private bool refreshing;
         private bool exiting;
+        private string iconState;
 
         internal Tray()
         {
             SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
-            for (int index = 0; index < icons.Length; index++)
+            popup = new BatteryPopup(Refresh);
+            var menu = new ContextMenuStrip();
+            menu.Items.Add("Показати заряд", null, (sender, args) => ShowPopup());
+            menu.Items.Add("Оновити заряд", null, (sender, args) => Refresh());
+            menu.Items.Add("Вийти", null, (sender, args) => ExitThread());
+            icon = new NotifyIcon
             {
-                captions[index] = new ToolStripMenuItem(names[index]) { Enabled = false };
-                var menu = new ContextMenuStrip();
-                menu.Items.Add(captions[index]);
-                menu.Items.Add("Оновити заряд", null, (sender, args) => Refresh());
-                menu.Items.Add("Вийти", null, (sender, args) => ExitThread());
-                icons[index] = new NotifyIcon
-                {
-                    Text = names[index], Icon = CreateIcon(index, null), ContextMenuStrip = menu, Visible = true
-                };
-                icons[index].MouseClick += (sender, args) => { if (args.Button == MouseButtons.Left) Refresh(); };
-            }
+                Text = "Заряд пристроїв", Icon = CreateIcon(null), ContextMenuStrip = menu, Visible = true
+            };
+            icon.MouseClick += (sender, args) =>
+            {
+                if (args.Button == MouseButtons.Left && !popup.Visible) ShowPopup();
+            };
             timer.Tick += (sender, args) => Refresh();
             timer.Start();
+            Refresh();
+        }
+
+        private void ShowPopup()
+        {
+            popup.ShowAt(Cursor.Position);
             Refresh();
         }
 
@@ -71,51 +79,61 @@ namespace WirelessDeviceBatteryMonitor.Portable
         {
             if (refreshing || exiting) return;
             refreshing = true;
+            popup.SetRefreshing(true);
             try
             {
                 var readings = await Task.Run(() => DeviceBattery.Read());
                 if (exiting) return;
-                for (int index = 0; index < icons.Length; index++)
+                popup.SetReadings(readings);
+
+                Reading lowest = readings.Where(r => r.Percent.HasValue).OrderBy(r => r.Percent.Value).FirstOrDefault();
+                string nextState = lowest == null ? "unknown" : Describe(lowest);
+                if (iconState != nextState)
                 {
-                    var icon = icons[index];
-                    string summary = names[index] + " · " + Describe(readings[index]);
-                    if (icon.Text == summary) continue;
-                    icon.Text = summary.Length <= 63 ? summary : summary.Substring(0, 63);
-                    captions[index].Text = summary;
                     Icon previous = icon.Icon;
-                    icon.Icon = CreateIcon(index, readings[index]);
+                    icon.Icon = CreateIcon(lowest);
                     previous.Dispose();
+                    iconState = nextState;
                 }
+
+                string[] labels = { "Миша", "Клавіатура", "Навушники" };
+                icon.Text = string.Join("\n", readings.Select((r, i) => labels[i] + " " +
+                    (r.Percent.HasValue ? r.Percent.Value + "%" : "—")));
             }
-            finally { refreshing = false; }
+            finally
+            {
+                refreshing = false;
+                if (!exiting) popup.SetRefreshing(false);
+            }
         }
 
         internal static string Describe(Reading reading)
         {
-            if (reading.Percent == null) return reading.ReceiverPresent ? "заряд недоступний" : "приймач від’єднано";
+            if (reading == null) return "Зчитування…";
+            if (!reading.Percent.HasValue) return reading.ReceiverPresent ? "Заряд недоступний" : "Приймач від’єднано";
             string suffix = reading.Charge == Charge.Charging ? " · заряджається" :
                 reading.Charge == Charge.Full ? " · заряджено" : "";
-            return reading.Percent + "%" + suffix;
+            return reading.Percent.Value + "%" + suffix;
         }
 
-        private static Icon CreateIcon(int index, Reading reading)
+        private static Icon CreateIcon(Reading reading)
         {
-            int? percent = reading == null ? null : reading.Percent;
-            string label = percent.HasValue ? percent.Value.ToString() : "?";
-            Color color = !percent.HasValue ? Color.DimGray :
-                reading.Charge == Charge.Charging || reading.Charge == Charge.Full ? Color.FromArgb(23, 98, 160) :
-                percent.Value <= 20 ? Color.FromArgb(159, 48, 31) : Color.FromArgb(29, 101, 69);
-
             using (var image = new Bitmap(32, 32))
             using (var graphics = Graphics.FromImage(image))
-            using (var paint = new SolidBrush(color))
-            using (var font = new Font("Segoe UI", label.Length > 2 ? 12 : 16, FontStyle.Bold, GraphicsUnit.Pixel))
-            using (var align = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+            using (var border = new Pen(Color.FromArgb(32, 39, 48), 3.5f))
+            using (var edge = new Pen(Color.White, 2f))
+            using (var shell = BatteryPopup.Rounded(new RectangleF(2.5f, 8.5f, 23, 15), 4))
+            using (var fill = new SolidBrush(BatteryPopup.SignalColor(reading)))
             {
                 graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                if (index == 0) graphics.FillEllipse(paint, 0, 0, 32, 32);
-                else graphics.FillRectangle(paint, 1, 4, 30, 24);
-                graphics.DrawString(label, font, Brushes.White, new RectangleF(0, 0, 32, 31), align);
+                graphics.FillRectangle(Brushes.White, 25, 13, 4, 6);
+                graphics.DrawRectangle(border, 26, 13, 3, 6);
+                graphics.FillPath(border.Brush, shell);
+                graphics.DrawPath(border, shell);
+                graphics.DrawPath(edge, shell);
+                if (reading != null && reading.Percent.GetValueOrDefault() > 0)
+                    graphics.FillRectangle(fill, 5, 11, Math.Max(1, 18f * reading.Percent.Value / 100), 10);
+
                 IntPtr handle = image.GetHicon();
                 try { return (Icon)Icon.FromHandle(handle).Clone(); }
                 finally { DestroyIcon(handle); }
@@ -126,13 +144,11 @@ namespace WirelessDeviceBatteryMonitor.Portable
         {
             exiting = true;
             timer.Dispose();
-            foreach (var item in icons)
-            {
-                item.Visible = false;
-                item.Icon.Dispose();
-                item.ContextMenuStrip.Dispose();
-                item.Dispose();
-            }
+            popup.Dispose();
+            icon.Visible = false;
+            icon.Icon.Dispose();
+            icon.ContextMenuStrip.Dispose();
+            icon.Dispose();
             base.ExitThreadCore();
         }
 

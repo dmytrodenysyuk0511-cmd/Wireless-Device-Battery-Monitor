@@ -8,7 +8,7 @@
 
 No more opening driver apps one by one, or remembering to charge only after a peripheral dies.
 
-**Fork edition** · [Bloody R72 Ultra (MN‑60D) and Hellyberry HK60 Wireless](portable/README.uk.md)
+**Fork edition** · [Windows tray monitor for Bloody, Hellyberry and GAMEPRO](portable/README.uk.md)
 
 <br/>
 
