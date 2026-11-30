@@ -97,9 +97,8 @@ namespace WirelessDeviceBatteryMonitor.Portable
                 var previous = strip.LastPlacement;
                 var slot = await Task.Run(() => TaskbarStrip.FindSpace(previous));
                 if (exiting) return;
-                bool showStrip = !slot.IsEmpty;
-                if (showStrip) strip.Place(slot);
-                else if (strip.Visible) strip.Hide();
+                if (slot.HasValue && !strip.Place(slot.Value)) strip.Hide();
+                bool showStrip = strip.Visible;
                 foreach (var icon in icons)
                     if (icon.Visible == showStrip) icon.Visible = !showStrip;
             }

@@ -1,4 +1,6 @@
 using System;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -11,10 +13,10 @@ namespace WirelessDeviceBatteryMonitor.Portable
 {
     internal sealed class TaskbarStrip : Form
     {
+        private static readonly int ProcessId = Process.GetCurrentProcess().Id;
         private readonly DeviceButton[] buttons;
         private readonly ToolTip tooltips = new ToolTip();
-        private readonly ForegroundEvent foregroundChanged;
-        private readonly IntPtr foregroundHook;
+        private IntPtr taskbar;
         internal Rectangle LastPlacement { get; private set; }
 
         internal TaskbarStrip(string[] labels, ContextMenuStrip menu, Action openPanel)
@@ -24,7 +26,7 @@ namespace WirelessDeviceBatteryMonitor.Portable
             StartPosition = FormStartPosition.Manual;
             AutoScaleMode = AutoScaleMode.None;
             ShowInTaskbar = false;
-            TopMost = true;
+            TopLevel = false;
             BackColor = Color.FromArgb(43, 44, 53);
 
             buttons = new DeviceButton[labels.Length];
@@ -39,12 +41,6 @@ namespace WirelessDeviceBatteryMonitor.Portable
                 Controls.Add(button);
                 buttons[index] = button;
             }
-
-            const uint SystemForeground = 3;
-            const uint SkipOwnProcess = 2;
-            foregroundChanged = OnForegroundChanged;
-            foregroundHook = SetWinEventHook(SystemForeground, SystemForeground, IntPtr.Zero,
-                foregroundChanged, 0, 0, SkipOwnProcess);
         }
 
         protected override bool ShowWithoutActivation { get { return true; } }
@@ -53,62 +49,71 @@ namespace WirelessDeviceBatteryMonitor.Portable
         {
             get
             {
-                const int ToolWindow = 0x80;
+                const int NoParentNotify = 4;
                 var parameters = base.CreateParams;
-                parameters.ExStyle |= ToolWindow;
+                parameters.ExStyle |= NoParentNotify;
+                parameters.Parent = taskbar;
                 return parameters;
             }
         }
 
-        internal void Place(Rectangle rectangle)
+        internal bool Place(Rectangle rectangle)
         {
-            LastPlacement = rectangle;
-            // Keep a pressed button under the pointer until it can receive MouseUp.
-            if (Visible && MouseButtons != MouseButtons.None && Bounds.Contains(MousePosition)) return;
-            Rectangle placement = DisplayPlacement(rectangle);
-            if (Size != placement.Size)
+            if (rectangle.IsEmpty) return false;
+            IntPtr host = FindWindow("Shell_TrayWnd", null);
+            var origin = new NativePoint { X = rectangle.Left, Y = rectangle.Top };
+            if (host == IntPtr.Zero || !ScreenToClient(host, ref origin)) return false;
+
+            var placement = new Rectangle(origin.X, origin.Y, rectangle.Width, rectangle.Height);
+            bool attach = host != taskbar || !IsHandleCreated || !IsWindow(Handle);
+            if (!attach && Visible)
             {
-                Bounds = placement;
-                using (var shape = BatteryPopup.Rounded(ClientRectangle, 7f * Height / 30))
-                {
-                    var old = Region;
-                    Region = new Region(shape);
-                    if (old != null) old.Dispose();
-                }
-
-                for (int index = 0; index < buttons.Length; index++)
-                {
-                    int left = index * ClientSize.Width / buttons.Length;
-                    int right = (index + 1) * ClientSize.Width / buttons.Length;
-                    buttons[index].Bounds = new Rectangle(left, 0, right - left, ClientSize.Height);
-                }
+                // Keep a pressed button under the pointer until it receives MouseUp.
+                if (MouseButtons != MouseButtons.None && LastPlacement.Contains(MousePosition)) return true;
+                SetPlacement(placement);
+                LastPlacement = rectangle;
+                return true;
             }
-            else if (Location != placement.Location) Location = placement.Location;
 
-            if (!Visible) Show();
+            // A child of the taskbar stays in its layer when Start covers desktop windows.
+            // Match Explorer's DPI awareness while Windows creates the child.
+            IntPtr context = GetWindowDpiAwarenessContext(host);
+            IntPtr previousContext = context == IntPtr.Zero ? IntPtr.Zero : SetThreadDpiAwarenessContext(context);
+            if (previousContext == IntPtr.Zero) return false;
+            try
+            {
+                taskbar = host;
+                SetPlacement(placement);
+                if (attach && IsHandleCreated) RecreateHandle();
+                if (!Visible) Show();
+                const uint KeepPositionAndSizeWithoutActivation = 0x13;
+                SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, KeepPositionAndSizeWithoutActivation);
+                LastPlacement = rectangle;
+                return Visible;
+            }
+            catch (Win32Exception) { return false; }
+            finally { SetThreadDpiAwarenessContext(previousContext); }
         }
 
-        private void OnForegroundChanged(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId,
-            uint eventThread, uint time)
+        private void SetPlacement(Rectangle placement)
         {
-            if (!IsDisposed && Visible && !LastPlacement.IsEmpty && IsStartSurface(window)) Place(LastPlacement);
-        }
+            if (Bounds == placement) return;
+            bool resize = Size != placement.Size;
+            Bounds = placement;
+            if (!resize) return;
 
-        private static Rectangle DisplayPlacement(Rectangle rectangle)
-        {
-            IntPtr foreground = GetForegroundWindow();
-            if (!IsStartSurface(foreground)) return rectangle;
-
-            // The shell's foreground band can cover the taskbar during Start. Use the adjacent screen area.
-            IntPtr taskbar = FindWindow("Shell_TrayWnd", null);
-            NativeRect taskbarRect, foregroundRect;
-            if (taskbar == IntPtr.Zero || !GetWindowRect(taskbar, out taskbarRect) ||
-                !GetWindowRect(foreground, out foregroundRect)) return rectangle;
-            var bar = taskbarRect.ToRectangle();
-            var screen = Screen.FromHandle(taskbar).Bounds;
-            var next = rectangle;
-            next.Y = bar.Top < screen.Top + screen.Height / 2 ? bar.Bottom + 4 : bar.Top - rectangle.Height - 4;
-            return screen.Contains(next) && !foregroundRect.ToRectangle().IntersectsWith(next) ? next : rectangle;
+            using (var shape = BatteryPopup.Rounded(ClientRectangle, 7f * Height / 30))
+            {
+                var old = Region;
+                Region = new Region(shape);
+                if (old != null) old.Dispose();
+            }
+            for (int index = 0; index < buttons.Length; index++)
+            {
+                int left = index * ClientSize.Width / buttons.Length;
+                int right = (index + 1) * ClientSize.Width / buttons.Length;
+                buttons[index].Bounds = new Rectangle(left, 0, right - left, ClientSize.Height);
+            }
         }
 
         internal void SetReading(int index, Reading reading, string tooltip)
@@ -122,11 +127,7 @@ namespace WirelessDeviceBatteryMonitor.Portable
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing)
-            {
-                if (foregroundHook != IntPtr.Zero) UnhookWinEvent(foregroundHook);
-                tooltips.Dispose();
-            }
+            if (disposing) tooltips.Dispose();
             base.Dispose(disposing);
         }
 
@@ -167,29 +168,28 @@ namespace WirelessDeviceBatteryMonitor.Portable
             protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); Invalidate(); }
         }
 
-        internal static Rectangle FindSpace(Rectangle previous)
+        // A missing layout means Explorer is still replacing its taskbar controls.
+        internal static Rectangle? FindSpace(Rectangle previous)
         {
             IntPtr taskbar = FindWindow("Shell_TrayWnd", null);
             if (taskbar == IntPtr.Zero || !IsWindowVisible(taskbar)) return Rectangle.Empty;
 
             NativeRect taskbarRect;
-            if (!GetWindowRect(taskbar, out taskbarRect)) return Rectangle.Empty;
+            if (!GetWindowRect(taskbar, out taskbarRect)) return null;
             Rectangle screen = Screen.FromHandle(taskbar).Bounds;
             Rectangle bar = Rectangle.Intersect(taskbarRect.ToRectangle(), screen);
             if (bar.Width <= bar.Height || bar.Height < 26) return Rectangle.Empty;
 
             IntPtr foreground = GetForegroundWindow();
-            bool canRetain = !previous.IsEmpty && bar.Contains(previous);
-            // Start and Search temporarily hide Explorer's notification area and accessibility providers.
-            if (canRetain && IsStartSurface(foreground)) return previous;
+            if (IsStartSurface(foreground)) return null;
             if (IsFullscreen(taskbar, screen, foreground)) return Rectangle.Empty;
 
             IntPtr tray = FindWindowEx(taskbar, IntPtr.Zero, "TrayNotifyWnd", null);
             NativeRect trayRect;
             if (tray == IntPtr.Zero || !IsWindowVisible(tray) || !GetWindowRect(tray, out trayRect))
-                return canRetain && (foreground == taskbar || IsStartSurface(GetForegroundWindow())) ? previous : Rectangle.Empty;
+                return null;
             var trayBounds = trayRect.ToRectangle();
-            if (trayBounds.Left < bar.Left || !trayBounds.IntersectsWith(bar)) return Rectangle.Empty;
+            if (trayBounds.Left < bar.Left || !trayBounds.IntersectsWith(bar)) return null;
 
             uint dpi = GetDpiForWindow(taskbar);
             float scale = dpi > 0 ? dpi / 96f : 1f;
@@ -197,7 +197,9 @@ namespace WirelessDeviceBatteryMonitor.Portable
             int height = Math.Min(bar.Height - 2, (int)Math.Round(38 * scale));
             int gap = (int)Math.Round(4 * scale);
             var slot = new Rectangle(trayBounds.Left - gap - width, bar.Top + (bar.Height - height) / 2, width, height);
-            if (!bar.Contains(slot)) return Rectangle.Empty;
+            bool slotClear = bar.Contains(slot);
+            bool previousClear = !previous.IsEmpty && bar.Contains(previous) && previous.Size == slot.Size &&
+                previous.Top == slot.Top && previous.Right <= slot.Right;
 
             try
             {
@@ -205,6 +207,7 @@ namespace WirelessDeviceBatteryMonitor.Portable
                 var request = new CacheRequest();
                 request.Add(AutomationElement.BoundingRectangleProperty);
                 request.Add(AutomationElement.IsOffscreenProperty);
+                request.Add(AutomationElement.ProcessIdProperty);
                 var controls = new OrCondition(
                     new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
                     new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem),
@@ -220,29 +223,37 @@ namespace WirelessDeviceBatteryMonitor.Portable
                 using (request.Activate())
                 foreach (AutomationElement control in elements.FindAll(TreeScope.Descendants, controls))
                 {
+                    if (control.Cached.ProcessId == ProcessId) continue;
                     var bounds = control.Cached.BoundingRectangle;
                     if (control.Cached.IsOffscreen || bounds.IsEmpty || bounds.Width <= 0 || bounds.Height <= 0)
                         continue;
                     if (bounds.Bottom <= bar.Top || bounds.Top >= bar.Bottom) continue;
                     foundVisibleControl = true;
-                    if (bounds.Right > slot.Left && bounds.Left < slot.Right &&
-                        bounds.Bottom > slot.Top && bounds.Top < slot.Bottom) return Rectangle.Empty;
+                    if (Intersects(bounds, slot)) slotClear = false;
+                    if (Intersects(bounds, previous)) previousClear = false;
                 }
 
                 NativeRect currentTray, currentTaskbar;
                 IntPtr currentForeground = GetForegroundWindow();
-                if (currentForeground != foreground && canRetain && IsStartSurface(currentForeground)) return previous;
-                return foundVisibleControl && GetWindowRect(taskbar, out currentTaskbar) &&
-                    currentTaskbar.ToRectangle() == taskbarRect.ToRectangle() &&
-                    GetWindowRect(tray, out currentTray) && currentTray.ToRectangle() == trayBounds &&
-                    !IsFullscreen(taskbar, screen, currentForeground)
-                    ? slot : Rectangle.Empty;
+                if (!foundVisibleControl || !GetWindowRect(taskbar, out currentTaskbar) ||
+                    currentTaskbar.ToRectangle() != taskbarRect.ToRectangle() ||
+                    !IsWindowVisible(tray) || !GetWindowRect(tray, out currentTray) ||
+                    currentTray.ToRectangle() != trayBounds || IsStartSurface(currentForeground)) return null;
+                if (IsFullscreen(taskbar, screen, currentForeground)) return Rectangle.Empty;
+                if (previousClear) return previous;
+                return slotClear ? slot : Rectangle.Empty;
             }
-            catch (ElementNotAvailableException) { return Rectangle.Empty; }
-            catch (InvalidOperationException) { return Rectangle.Empty; }
-            catch (ArgumentException) { return Rectangle.Empty; }
-            catch (COMException) { return Rectangle.Empty; }
-            catch (UnauthorizedAccessException) { return Rectangle.Empty; }
+            catch (ElementNotAvailableException) { return null; }
+            catch (InvalidOperationException) { return null; }
+            catch (ArgumentException) { return null; }
+            catch (COMException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+        }
+
+        private static bool Intersects(System.Windows.Rect bounds, Rectangle slot)
+        {
+            return bounds.Right > slot.Left && bounds.Left < slot.Right &&
+                bounds.Bottom > slot.Top && bounds.Top < slot.Bottom;
         }
 
         private static bool IsStartSurface(IntPtr window)
@@ -281,8 +292,11 @@ namespace WirelessDeviceBatteryMonitor.Portable
             internal Rectangle ToRectangle() { return Rectangle.FromLTRB(Left, Top, Right, Bottom); }
         }
 
-        private delegate void ForegroundEvent(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId,
-            uint eventThread, uint time);
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativePoint
+        {
+            internal int X, Y;
+        }
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr FindWindow(string name, string title);
@@ -293,6 +307,10 @@ namespace WirelessDeviceBatteryMonitor.Portable
         [DllImport("user32.dll")]
         private static extern bool IsWindowVisible(IntPtr window);
         [DllImport("user32.dll")]
+        private static extern bool IsWindow(IntPtr window);
+        [DllImport("user32.dll")]
+        private static extern bool ScreenToClient(IntPtr window, ref NativePoint point);
+        [DllImport("user32.dll")]
         private static extern bool GetWindowRect(IntPtr window, out NativeRect bounds);
         [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
@@ -301,10 +319,11 @@ namespace WirelessDeviceBatteryMonitor.Portable
         [DllImport("user32.dll")]
         private static extern uint GetDpiForWindow(IntPtr window);
         [DllImport("user32.dll")]
-        private static extern IntPtr SetWinEventHook(uint first, uint last, IntPtr module, ForegroundEvent callback,
-            uint processId, uint threadId, uint flags);
+        private static extern IntPtr GetWindowDpiAwarenessContext(IntPtr window);
         [DllImport("user32.dll")]
-        private static extern bool UnhookWinEvent(IntPtr hook);
+        private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
         [DllImport("kernel32.dll")]
         private static extern SafeProcessHandle OpenProcess(uint access, bool inheritHandle, int processId);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
