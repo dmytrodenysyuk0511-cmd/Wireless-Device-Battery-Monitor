@@ -13,6 +13,7 @@ $automationReferences = @('WindowsBase', 'UIAutomationClient', 'UIAutomationType
 })
 
 & $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$executable" `
+    "/win32manifest:$PSScriptRoot\Monitor.manifest" `
     /reference:System.Drawing.dll /reference:System.Windows.Forms.dll @automationReferences `
     (Join-Path $PSScriptRoot 'DeviceBattery.cs') (Join-Path $PSScriptRoot 'Tray.cs') `
     (Join-Path $PSScriptRoot 'BatteryPopup.cs') (Join-Path $PSScriptRoot 'TaskbarStrip.cs')

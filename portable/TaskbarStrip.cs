@@ -50,8 +50,10 @@ namespace WirelessDeviceBatteryMonitor.Portable
             get
             {
                 const int NoParentNotify = 4;
+                const int Layered = 0x80000;
                 var parameters = base.CreateParams;
-                parameters.ExStyle |= NoParentNotify;
+                // Composite the strip independently of Explorer's taskbar background.
+                parameters.ExStyle |= NoParentNotify | Layered;
                 parameters.Parent = taskbar;
                 return parameters;
             }
@@ -86,6 +88,8 @@ namespace WirelessDeviceBatteryMonitor.Portable
                 SetPlacement(placement);
                 if (attach && IsHandleCreated) RecreateHandle();
                 if (!Visible) Show();
+                const uint UseAlpha = 2;
+                if (!SetLayeredWindowAttributes(Handle, 0, 255, UseAlpha)) return false;
                 const uint KeepPositionAndSizeWithoutActivation = 0x13;
                 SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, KeepPositionAndSizeWithoutActivation);
                 LastPlacement = rectangle;
@@ -197,7 +201,11 @@ namespace WirelessDeviceBatteryMonitor.Portable
             int height = Math.Min(bar.Height - 2, (int)Math.Round(38 * scale));
             int gap = (int)Math.Round(4 * scale);
             var slot = new Rectangle(trayBounds.Left - gap - width, bar.Top + (bar.Height - height) / 2, width, height);
+            // Leave room for a transient notification icon so it does not move the strip.
+            var slotWithSpareRoom = slot;
+            slotWithSpareRoom.Offset(-(int)Math.Round(32 * scale), 0);
             bool slotClear = bar.Contains(slot);
+            bool spareRoomClear = bar.Contains(slotWithSpareRoom);
             bool previousClear = !previous.IsEmpty && bar.Contains(previous) && previous.Size == slot.Size &&
                 previous.Top == slot.Top && previous.Right <= slot.Right;
 
@@ -230,6 +238,7 @@ namespace WirelessDeviceBatteryMonitor.Portable
                     if (bounds.Bottom <= bar.Top || bounds.Top >= bar.Bottom) continue;
                     foundVisibleControl = true;
                     if (Intersects(bounds, slot)) slotClear = false;
+                    if (Intersects(bounds, slotWithSpareRoom)) spareRoomClear = false;
                     if (Intersects(bounds, previous)) previousClear = false;
                 }
 
@@ -241,6 +250,7 @@ namespace WirelessDeviceBatteryMonitor.Portable
                     currentTray.ToRectangle() != trayBounds || IsStartSurface(currentForeground)) return null;
                 if (IsFullscreen(taskbar, screen, currentForeground)) return Rectangle.Empty;
                 if (previousClear) return previous;
+                if (spareRoomClear) return slotWithSpareRoom;
                 return slotClear ? slot : Rectangle.Empty;
             }
             catch (ElementNotAvailableException) { return null; }
@@ -322,6 +332,8 @@ namespace WirelessDeviceBatteryMonitor.Portable
         private static extern IntPtr GetWindowDpiAwarenessContext(IntPtr window);
         [DllImport("user32.dll")]
         private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+        [DllImport("user32.dll")]
+        private static extern bool SetLayeredWindowAttributes(IntPtr window, uint colorKey, byte alpha, uint flags);
         [DllImport("user32.dll")]
         private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
         [DllImport("kernel32.dll")]
