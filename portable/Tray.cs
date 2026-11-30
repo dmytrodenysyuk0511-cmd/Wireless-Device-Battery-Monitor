@@ -1,7 +1,6 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Drawing.Text;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -128,33 +127,33 @@ namespace WirelessDeviceBatteryMonitor.Portable
         private static Icon CreateIcon(int index, Reading reading)
         {
             int? percent = reading == null ? null : reading.Percent;
-            string text = percent.HasValue ? percent.Value.ToString() : "—";
             Color accent = BatteryPopup.SignalColor(reading);
             using (var image = new Bitmap(32, 32))
             using (var graphics = Graphics.FromImage(image))
-            using (var badge = BatteryPopup.Rounded(new RectangleF(1.25f, 1.25f, 29.5f, 29.5f), 6))
-            using (var background = new SolidBrush(Color.FromArgb(20, 28, 40)))
-            using (var border = new Pen(accent, 2))
+            using (var shadow = new Pen(Color.FromArgb(20, 28, 40), 5f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
             using (var glyph = new Pen(Color.White, 3f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-            using (var font = new Font("Tahoma", text.Length > 2 ? 13.5f : 18f, FontStyle.Bold, GraphicsUnit.Pixel))
-            using (var align = StringFormat.GenericTypographic)
+            using (var battery = BatteryPopup.Rounded(new RectangleF(21, 9, 9, 16), 2))
+            using (var edge = new Pen(Color.White, 2f))
+            using (var fill = new SolidBrush(accent))
             {
                 graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                align.Alignment = StringAlignment.Center;
-                align.LineAlignment = StringAlignment.Center;
-                align.FormatFlags |= StringFormatFlags.NoWrap | StringFormatFlags.NoClip;
-                graphics.FillPath(background, badge);
-                graphics.DrawPath(border, badge);
-
                 var saved = graphics.Save();
-                graphics.TranslateTransform(2, -7.5f);
-                graphics.ScaleTransform(0.5f, 0.5f);
+                graphics.TranslateTransform(-12.4f, -7.4f);
+                graphics.ScaleTransform(0.78f, 0.78f);
+                BatteryPopup.DrawDeviceGlyph(graphics, index, shadow);
                 BatteryPopup.DrawDeviceGlyph(graphics, index, glyph);
                 graphics.Restore(saved);
 
-                graphics.DrawString(text, font, percent.HasValue ? Brushes.White : border.Brush,
-                    new RectangleF(1, 11, 30, 19), align);
+                graphics.FillPath(shadow.Brush, battery);
+                graphics.FillRectangle(Brushes.White, 23.5f, 6.5f, 4, 3);
+                graphics.DrawPath(edge, battery);
+                if (!percent.HasValue)
+                    graphics.FillRectangle(fill, 23, 16, 5, 2);
+                else if (percent.Value > 0)
+                {
+                    float height = Math.Max(1.5f, 12f * percent.Value / 100);
+                    graphics.FillRectangle(fill, 23, 23 - height, 5, height);
+                }
 
                 IntPtr handle = image.GetHicon();
                 try { return (Icon)Icon.FromHandle(handle).Clone(); }
