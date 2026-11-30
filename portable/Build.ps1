@@ -7,9 +7,13 @@ if (!(Test-Path $compiler)) {
 }
 $executable = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
 if (!(Test-Path $compiler)) { throw 'The .NET Framework C# compiler is required.' }
+$wpf = Join-Path (Split-Path -Parent $compiler) 'WPF'
+$automationReferences = @('WindowsBase', 'UIAutomationClient', 'UIAutomationTypes' | ForEach-Object {
+    '/reference:' + (Join-Path $wpf ($_ + '.dll'))
+})
 
 & $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$executable" `
-    /reference:System.Drawing.dll /reference:System.Windows.Forms.dll `
+    /reference:System.Drawing.dll /reference:System.Windows.Forms.dll @automationReferences `
     (Join-Path $PSScriptRoot 'DeviceBattery.cs') (Join-Path $PSScriptRoot 'Tray.cs') `
-    (Join-Path $PSScriptRoot 'BatteryPopup.cs')
+    (Join-Path $PSScriptRoot 'BatteryPopup.cs') (Join-Path $PSScriptRoot 'TaskbarStrip.cs')
 if ($LASTEXITCODE -ne 0) { throw "Build failed ($LASTEXITCODE)." }

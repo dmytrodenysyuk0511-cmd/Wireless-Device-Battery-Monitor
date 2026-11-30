@@ -35,11 +35,15 @@ namespace WirelessDeviceBatteryMonitor.Portable
             using (var mutex = new Mutex(true, @"Local\WirelessDeviceBatteryMonitor.BloodyHellyberry", out firstInstance))
             {
                 if (!firstInstance) return;
+                SetProcessDPIAware();
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 using (var tray = new Tray()) Application.Run(tray);
             }
         }
+
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDPIAware();
     }
 
     internal sealed class Tray : ApplicationContext
@@ -49,8 +53,11 @@ namespace WirelessDeviceBatteryMonitor.Portable
         private readonly DeviceBattery devices = new DeviceBattery();
         private readonly ContextMenuStrip menu;
         private readonly Timer timer = new Timer { Interval = 30000 };
+        private readonly Timer taskbarTimer = new Timer { Interval = 700 };
         private readonly BatteryPopup popup;
+        private readonly TaskbarStrip strip;
         private bool refreshing;
+        private bool locatingTaskbar;
         private bool exiting;
 
         internal Tray()
@@ -61,6 +68,7 @@ namespace WirelessDeviceBatteryMonitor.Portable
             menu.Items.Add("Показати заряд", null, (sender, args) => ShowPopup());
             menu.Items.Add("Оновити заряд", null, (sender, args) => Refresh());
             menu.Items.Add("Вийти", null, (sender, args) => ExitThread());
+            strip = new TaskbarStrip(DeviceLabels, menu, ShowPopup);
             for (int i = 0; i < icons.Length; i++)
             {
                 icons[i] = new NotifyIcon
@@ -74,7 +82,27 @@ namespace WirelessDeviceBatteryMonitor.Portable
             }
             timer.Tick += (sender, args) => Refresh();
             timer.Start();
+            taskbarTimer.Tick += (sender, args) => PlaceStrip();
+            taskbarTimer.Start();
+            PlaceStrip();
             Refresh();
+        }
+
+        private async void PlaceStrip()
+        {
+            if (locatingTaskbar || exiting) return;
+            locatingTaskbar = true;
+            try
+            {
+                var slot = await Task.Run(() => TaskbarStrip.FindSpace());
+                if (exiting) return;
+                bool showStrip = !slot.IsEmpty;
+                if (showStrip) strip.Place(slot);
+                else if (strip.Visible) strip.Hide();
+                foreach (var icon in icons)
+                    if (icon.Visible == showStrip) icon.Visible = !showStrip;
+            }
+            finally { locatingTaskbar = false; }
         }
 
         private void ShowPopup()
@@ -103,6 +131,7 @@ namespace WirelessDeviceBatteryMonitor.Portable
                     Icon previous = icon.Icon;
                     icon.Text = tooltip;
                     icon.Icon = CreateIcon(i, reading);
+                    strip.SetReading(i, reading, tooltip);
                     previous.Dispose();
                 }
             }
@@ -126,10 +155,20 @@ namespace WirelessDeviceBatteryMonitor.Portable
 
         private static Icon CreateIcon(int index, Reading reading)
         {
-            int? percent = reading == null ? null : reading.Percent;
-            Color accent = BatteryPopup.SignalColor(reading);
             using (var image = new Bitmap(32, 32))
             using (var graphics = Graphics.FromImage(image))
+            {
+                DrawDeviceIcon(graphics, index, reading);
+                IntPtr handle = image.GetHicon();
+                try { return (Icon)Icon.FromHandle(handle).Clone(); }
+                finally { DestroyIcon(handle); }
+            }
+        }
+
+        internal static void DrawDeviceIcon(Graphics graphics, int index, Reading reading)
+        {
+            int? percent = reading == null ? null : reading.Percent;
+            Color accent = BatteryPopup.SignalColor(reading);
             using (var shadow = new Pen(Color.FromArgb(20, 28, 40), 4.25f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
             using (var glyph = new Pen(Color.White, 2.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
             using (var battery = BatteryPopup.Rounded(new RectangleF(17, 23, 12, 8), 2))
@@ -150,10 +189,6 @@ namespace WirelessDeviceBatteryMonitor.Portable
                     float width = Math.Max(1.5f, 8f * percent.Value / 100);
                     graphics.FillRectangle(fill, 19, 25, width, 4);
                 }
-
-                IntPtr handle = image.GetHicon();
-                try { return (Icon)Icon.FromHandle(handle).Clone(); }
-                finally { DestroyIcon(handle); }
             }
         }
 
@@ -193,6 +228,8 @@ namespace WirelessDeviceBatteryMonitor.Portable
         {
             exiting = true;
             timer.Dispose();
+            taskbarTimer.Dispose();
+            strip.Dispose();
             popup.Dispose();
             foreach (var icon in icons)
             {
