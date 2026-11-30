@@ -137,6 +137,11 @@ namespace WirelessDeviceBatteryMonitor.Portable
             using (var fill = new SolidBrush(accent))
             {
                 graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                // The two symbols already span the slot's width. Use the unused vertical space.
+                graphics.TranslateTransform(0, 16);
+                graphics.ScaleTransform(1f, 1.3f);
+                graphics.TranslateTransform(0, -16);
+
                 var saved = graphics.Save();
                 graphics.TranslateTransform(-12.4f, -7.4f);
                 graphics.ScaleTransform(0.78f, 0.78f);
