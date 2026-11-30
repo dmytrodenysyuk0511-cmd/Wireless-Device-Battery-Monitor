@@ -130,39 +130,62 @@ namespace WirelessDeviceBatteryMonitor.Portable
             Color accent = BatteryPopup.SignalColor(reading);
             using (var image = new Bitmap(32, 32))
             using (var graphics = Graphics.FromImage(image))
-            using (var shadow = new Pen(Color.FromArgb(20, 28, 40), 5f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-            using (var glyph = new Pen(Color.White, 3f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-            using (var battery = BatteryPopup.Rounded(new RectangleF(21, 9, 9, 16), 2))
+            using (var shadow = new Pen(Color.FromArgb(20, 28, 40), 4.25f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            using (var glyph = new Pen(Color.White, 2.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            using (var battery = BatteryPopup.Rounded(new RectangleF(17, 23, 12, 8), 2))
             using (var edge = new Pen(Color.White, 2f))
             using (var fill = new SolidBrush(accent))
             {
                 graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                // The two symbols already span the slot's width. Use the unused vertical space.
-                graphics.TranslateTransform(0, 16);
-                graphics.ScaleTransform(1f, 1.3f);
-                graphics.TranslateTransform(0, -16);
-
-                var saved = graphics.Save();
-                graphics.TranslateTransform(-12.4f, -7.4f);
-                graphics.ScaleTransform(0.78f, 0.78f);
-                BatteryPopup.DrawDeviceGlyph(graphics, index, shadow);
-                BatteryPopup.DrawDeviceGlyph(graphics, index, glyph);
-                graphics.Restore(saved);
+                DrawTrayDevice(graphics, index, shadow);
+                DrawTrayDevice(graphics, index, glyph);
 
                 graphics.FillPath(shadow.Brush, battery);
-                graphics.FillRectangle(Brushes.White, 23.5f, 6.5f, 4, 3);
+                graphics.FillRectangle(Brushes.White, 29, 25, 3, 4);
                 graphics.DrawPath(edge, battery);
                 if (!percent.HasValue)
-                    graphics.FillRectangle(fill, 23, 16, 5, 2);
+                    graphics.FillRectangle(fill, 21, 26, 4, 2);
                 else if (percent.Value > 0)
                 {
-                    float height = Math.Max(1.5f, 12f * percent.Value / 100);
-                    graphics.FillRectangle(fill, 23, 23 - height, 5, height);
+                    float width = Math.Max(1.5f, 8f * percent.Value / 100);
+                    graphics.FillRectangle(fill, 19, 25, width, 4);
                 }
 
                 IntPtr handle = image.GetHicon();
                 try { return (Icon)Icon.FromHandle(handle).Clone(); }
                 finally { DestroyIcon(handle); }
+            }
+        }
+
+        private static void DrawTrayDevice(Graphics graphics, int index, Pen pen)
+        {
+            if (index == 0)
+            {
+                using (var outline = BatteryPopup.Rounded(new RectangleF(4, 3.5f, 15, 20), 7))
+                    graphics.DrawPath(pen, outline);
+                graphics.DrawLine(pen, 11.5f, 7, 11.5f, 10);
+                graphics.DrawLine(pen, 4.5f, 12, 18.5f, 12);
+            }
+            else if (index == 1)
+            {
+                using (var outline = BatteryPopup.Rounded(new RectangleF(2.5f, 6.5f, 23, 12.5f), 2.5f))
+                    graphics.DrawPath(pen, outline);
+                graphics.DrawLine(pen, 6.5f, 11, 8, 11);
+                graphics.DrawLine(pen, 13, 11, 14.5f, 11);
+                graphics.DrawLine(pen, 19.5f, 11, 21, 11);
+                graphics.DrawLine(pen, 9, 15, 19, 15);
+            }
+            else
+            {
+                graphics.DrawArc(pen, 3.5f, 3.5f, 19.5f, 19.5f, 180, 180);
+                graphics.DrawLine(pen, 3.5f, 13, 3.5f, 17);
+                graphics.DrawLine(pen, 23, 13, 23, 17);
+                using (var left = BatteryPopup.Rounded(new RectangleF(3.5f, 14, 5, 7), 2))
+                using (var right = BatteryPopup.Rounded(new RectangleF(18, 14, 5, 7), 2))
+                {
+                    graphics.DrawPath(pen, left);
+                    graphics.DrawPath(pen, right);
+                }
             }
         }
 
