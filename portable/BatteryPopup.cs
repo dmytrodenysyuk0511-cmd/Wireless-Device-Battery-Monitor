@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -86,7 +87,8 @@ namespace WirelessDeviceBatteryMonitor.Portable
             Location = new Point(
                 Math.Max(area.Left + 7, Math.Min(x, area.Right - Width - 7)),
                 Math.Max(area.Top + 7, Math.Min(y, area.Bottom - Height - 7)));
-            Show();
+            if (!Visible) Show();
+            BringToFront();
             Activate();
         }
 
@@ -136,8 +138,17 @@ namespace WirelessDeviceBatteryMonitor.Portable
         protected override void OnDeactivate(EventArgs e)
         {
             base.OnDeactivate(e);
-            Hide();
+            if (IsHandleCreated && Visible)
+            {
+                BeginInvoke((MethodInvoker)delegate
+                {
+                    if (!IsDisposed && Visible && GetForegroundWindow() != Handle) Hide();
+                });
+            }
         }
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
 
         protected override bool ProcessCmdKey(ref Message message, Keys key)
         {

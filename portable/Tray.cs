@@ -65,7 +65,7 @@ namespace WirelessDeviceBatteryMonitor.Portable
             SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
             popup = new BatteryPopup(Refresh);
             menu = new ContextMenuStrip();
-            menu.Items.Add("Показати заряд", null, (sender, args) => ShowPopup());
+            menu.Items.Add("Показати заряд", null, (sender, args) => menu.BeginInvoke((Action)ShowPopup));
             menu.Items.Add("Оновити заряд", null, (sender, args) => Refresh());
             menu.Items.Add("Вийти", null, (sender, args) => ExitThread());
             strip = new TaskbarStrip(DeviceLabels, menu, ShowPopup);
@@ -77,7 +77,7 @@ namespace WirelessDeviceBatteryMonitor.Portable
                 };
                 icons[i].MouseClick += (sender, args) =>
                 {
-                    if (args.Button == MouseButtons.Left && !popup.Visible) ShowPopup();
+                    if (args.Button == MouseButtons.Left) ShowPopup();
                 };
             }
             timer.Tick += (sender, args) => Refresh();
@@ -94,7 +94,8 @@ namespace WirelessDeviceBatteryMonitor.Portable
             locatingTaskbar = true;
             try
             {
-                var slot = await Task.Run(() => TaskbarStrip.FindSpace());
+                var previous = strip.LastPlacement;
+                var slot = await Task.Run(() => TaskbarStrip.FindSpace(previous));
                 if (exiting) return;
                 bool showStrip = !slot.IsEmpty;
                 if (showStrip) strip.Place(slot);
